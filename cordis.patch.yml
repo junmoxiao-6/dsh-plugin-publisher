@@ -1,0 +1,6 @@
+# Bundle layer for dsh-plugin-publisher.
+# `id` is the Loader row id (also used by plugin_manager set_plugin);
+# `name` must equal the package name in package.json.
+- insert:
+    - id: plugin-publisher
+      name: 'dsh-plugin-publisher'

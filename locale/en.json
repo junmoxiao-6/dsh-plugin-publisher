@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Plugin publisher",
+    "description": "Turn a local DSH plugin into a public GitHub repository: readiness checks, LICENSE/README/badge fix-ups, git commit, repo creation, push and Release."
+  }
+}

@@ -1,0 +1,62 @@
+{
+  "name": "dsh-plugin-publisher",
+  "version": "0.1.0",
+  "description": "Turn local DSH plugins into public GitHub repositories: readiness checks, LICENSE/README/badge/.gitignore fix-ups, git commit, repo creation, push and Release. 把本地 DSH 插件一键开源成 GitHub 仓库。",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "deepseek",
+    "open-source",
+    "github"
+  ],
+  "license": "AGPL-3.0-or-later",
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "lib/*.js",
+    "assets/*",
+    "locale/*.json",
+    "icon.svg",
+    "README.md",
+    "LICENSE",
+    "CHANGELOG.md"
+  ],
+  "scripts": {
+    "check": "node scripts/check.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-theme"
+      ]
+    }
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/junmoxiao-6/dsh-plugin-publisher.git"
+  },
+  "homepage": "https://github.com/junmoxiao-6/dsh-plugin-publisher#readme",
+  "bugs": {
+    "url": "https://github.com/junmoxiao-6/dsh-plugin-publisher/issues"
+  },
+  "author": "junmoxiao-6"
+}

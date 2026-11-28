@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "插件开源发布器",
+    "description": "把本地 DSH 插件一键整理并发布成公开 GitHub 仓库：就绪检查、补 LICENSE/README/徽章、git 提交、建仓库、推送与 Release。"
+  }
+}
