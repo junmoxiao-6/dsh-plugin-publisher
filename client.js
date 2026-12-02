@@ -49,6 +49,10 @@ window.__ModuleLoader__.load({
       publish: '发布',
       publishConfirm: '确认发布到 GitHub？会在你的账号下创建公开仓库、提交并推送当前内容。',
       publishRelease: '同时打 tag 并建 Release',
+      privacyAuto: '发布前自动脱敏',
+      privacyRemaining: '还有 {n} 处敏感信息无法自动处理，发布会阻止推送',
+      'check:secrets': '敏感信息',
+      'check:privacy-history': '历史提交敏感信息',
       working: '处理中…',
       details: '检查项',
       changes: '改动',
@@ -122,6 +126,10 @@ window.__ModuleLoader__.load({
       publish: 'Publish',
       publishConfirm: 'Publish to GitHub? This creates a public repository in your account and pushes the current content.',
       publishRelease: 'Also tag and create a Release',
+      privacyAuto: 'Redact secrets before publishing',
+      privacyRemaining: '{n} sensitive finding(s) cannot be redacted automatically; publishing will be blocked',
+      'check:secrets': 'sensitive data',
+      'check:privacy-history': 'sensitive data in history',
       working: 'Working…',
       details: 'Checks',
       changes: 'Changes',
@@ -348,6 +356,7 @@ window.__ModuleLoader__.load({
       const [alert, setAlert] = useState(null);
       const [run, setRun] = useState(null);
       const [release, setRelease] = useState(false);
+      const [autoSanitize, setAutoSanitize] = useState(true);
 
       const loadState = useCallback(async () => {
         const data = await api('/state');
@@ -412,16 +421,22 @@ window.__ModuleLoader__.load({
       const prepare = useCallback(async (dir, dryRun) => {
         setBusy(`prepare:${dir}`);
         setRun(null);
-        const data = await api('/prepare', { method: 'POST', body: JSON.stringify({ dir, dryRun, githubUser: user }) });
+        const data = await api('/prepare', {
+          method: 'POST',
+          body: JSON.stringify({ dir, dryRun, githubUser: user, sanitize: autoSanitize }),
+        });
         setBusy(null);
         if (data.error !== undefined) {
           setAlert({ kind: 'error', text: data.error });
           return;
         }
         setRun({ kind: 'prepare', dir, changes: data.changes ?? [], ok: true, dryRun });
-        setAlert({ kind: 'ok', text: dryRun ? tr('dryRun') : tr('done') });
+        const remaining = data.privacy?.remaining ?? 0;
+        setAlert(remaining > 0
+          ? { kind: 'error', text: tr('privacyRemaining').replace('{n}', String(remaining)) }
+          : { kind: 'ok', text: dryRun ? tr('dryRun') : tr('done') });
         await scan(user);
-      }, [user, scan, tr]);
+      }, [user, autoSanitize, scan, tr]);
 
       const publish = useCallback(async (dir) => {
         if (typeof window.confirm === 'function' && !window.confirm(tr('publishConfirm'))) return;
@@ -429,7 +444,7 @@ window.__ModuleLoader__.load({
         setRun(null);
         const data = await api('/publish', {
           method: 'POST',
-          body: JSON.stringify({ dir, githubUser: user, release }),
+          body: JSON.stringify({ dir, githubUser: user, release, sanitize: autoSanitize }),
         });
         setBusy(null);
         if (data.error !== undefined) {
@@ -439,7 +454,7 @@ window.__ModuleLoader__.load({
         setRun({ kind: 'publish', dir, steps: data.steps ?? [], ok: data.ok === true, repoUrl: data.repoUrl, dryRun: data.dryRun });
         setAlert({ kind: data.ok === true ? 'ok' : 'error', text: data.ok === true ? tr('done') : tr('failed') });
         await scan(user);
-      }, [user, release, scan, tr]);
+      }, [user, release, autoSanitize, scan, tr]);
 
       const tokenStatus = snapshot === null
         ? ''
@@ -512,6 +527,15 @@ window.__ModuleLoader__.load({
               style: { marginRight: '6px' },
             }),
             tr('publishRelease'),
+          ),
+          h('label', { className: 'dsh-pp-hint' },
+            h('input', {
+              type: 'checkbox',
+              checked: autoSanitize,
+              onChange: (event) => setAutoSanitize(event.target.checked),
+              style: { marginRight: '6px' },
+            }),
+            tr('privacyAuto'),
           ),
         ),
         plugins.length === 0

@@ -20,7 +20,8 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { inspectPlugin, discover, readCandidate } from './lib/inspect.js';
+import { inspectPlugin, discover, readCandidate, snapshotGit } from './lib/inspect.js';
+import { listPublishableFilesFs } from './lib/sanitize.js';
 import { preparePlugin } from './lib/prepare.js';
 import { publishPlugin } from './lib/publish.js';
 import { brief } from './lib/util.js';
@@ -186,11 +187,20 @@ async function handle(req, res) {
   if (route === '/scan' && method === 'GET') {
     const githubUser = url.searchParams.get('githubUser') ?? state.githubUser;
     const extraRoots = [...state.roots, ...url.searchParams.getAll('root')].filter((value) => value !== '');
+    const deep = url.searchParams.get('deep') === '1';
     const candidates = discover(extraRoots);
+    // One git probe per plugin, all in parallel: the per-process spawn cost is
+    // the dominant part of a scan on Windows.
+    const snapshots = await Promise.all(candidates.map((candidate) => snapshotGit(candidate.dir).catch(() => ({ repo: false }))));
     const plugins = [];
-    for (const candidate of candidates) {
+    for (const [index, candidate] of candidates.entries()) {
       try {
-        const report = inspectPlugin(candidate.dir, { license: state.license, githubUser });
+        const report = inspectPlugin(candidate.dir, {
+          license: state.license,
+          githubUser,
+          files: listPublishableFilesFs(candidate.dir),
+          deep,
+        }, snapshots[index]);
         if (report !== null) plugins.push({ ...report, source: candidate.source });
       } catch (error) {
         plugins.push({
@@ -222,6 +232,7 @@ async function handle(req, res) {
       license: body.license ?? state.license,
       githubUser: body.githubUser ?? state.githubUser,
       repo: typeof body.repo === 'string' && body.repo !== '' ? body.repo : undefined,
+      sanitize: body.sanitize !== false,
     });
     const after = inspectPlugin(dir, {
       license: body.license ?? state.license,
@@ -242,6 +253,7 @@ async function handle(req, res) {
       private: body.private === true,
       release: body.release === true,
       dryRun: body.dryRun === true,
+      sanitize: body.sanitize !== false,
       prepare: body.prepare !== false,
       message: typeof body.message === 'string' ? body.message : undefined,
     };

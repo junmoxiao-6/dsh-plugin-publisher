@@ -71,7 +71,7 @@ check('exported files exist and are packed', () => {
 });
 
 check('JavaScript syntax', () => {
-  for (const file of ['index.js', 'client.js', 'lib/inspect.js', 'lib/prepare.js', 'lib/publish.js', 'lib/templates.js', 'lib/util.js']) {
+  for (const file of ['index.js', 'client.js', 'lib/inspect.js', 'lib/prepare.js', 'lib/publish.js', 'lib/sanitize.js', 'lib/templates.js', 'lib/util.js']) {
     try {
       execFileSync(process.execPath, ['--check', join(ROOT, file)], { stdio: 'pipe' });
     } catch (error) {
