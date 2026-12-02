@@ -2,6 +2,12 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/) 与 [Semantic Versioning](https://semver.org/)。
 
+## 0.2.1 — 2026-12-02
+
+### Changed
+
+- 本地插件源码统一放到  下；README 与生成的新插件安装示例都改成新路径。
+
 ## 0.2.0 — 2026-11-29
 
 ### Added — 隐私闸门（发布前硬性检查 + 自动脱敏）

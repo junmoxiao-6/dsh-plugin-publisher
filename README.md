@@ -36,15 +36,15 @@
 
 这是一个 DSH **bundle** 包（`package.json` 里有 `dsh.bundle.patch` 与 `dsh.client`）。
 
-1. 克隆到本地任意目录，例如 `F:/AI/dsh-plugin-publisher`：
+1. 克隆到本地任意目录，例如 `F:/AI/dsh-plugins/dsh-plugin-publisher`：
 
    ```bash
-   git clone <本仓库地址> F:/AI/dsh-plugin-publisher
+   git clone <本仓库地址> F:/AI/dsh-plugins/dsh-plugin-publisher
    ```
 
 2. 在 DSH 里安装这个目录（任选其一）：
-   - 让 DSH 智能体执行：`安装 F:/AI/dsh-plugin-publisher 这个 bundle`；
-   - 或使用插件管理器 API：`plugin_manager({ action: "install_bundle", target: "F:/AI/dsh-plugin-publisher" })`。
+   - 让 DSH 智能体执行：`安装 F:/AI/dsh-plugins/dsh-plugin-publisher 这个 bundle`；
+   - 或使用插件管理器 API：`plugin_manager({ action: "install_bundle", target: "F:/AI/dsh-plugins/dsh-plugin-publisher" })`。
 
 3. 首次安装后界面没变化时，重开一次窗口。
 

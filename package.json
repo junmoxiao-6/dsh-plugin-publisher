@@ -1,6 +1,6 @@
 {
   "name": "dsh-plugin-publisher",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Turn local DSH plugins into public GitHub repositories: readiness checks, LICENSE/README/badge/.gitignore fix-ups, git commit, repo creation, push and Release. 把本地 DSH 插件一键开源成 GitHub 仓库。",
   "keywords": [
     "dsh",
