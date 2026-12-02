@@ -30,6 +30,13 @@ const ROUTE_PREFIX = '/api/plugin-publisher';
 const STATE_VERSION = 1;
 const MAX_BODY = 256 * 1024;
 const DEFAULT_LICENSE = 'AGPL-3.0-or-later';
+const SCAN_CACHE_MS = 8_000;
+
+/** Short-lived scan cache: a scan spawns git per plugin, which is the slow part. */
+let scanCache = { key: null, at: 0, data: null };
+function invalidateScanCache() {
+  scanCache = { key: null, at: 0, data: null };
+}
 
 function stateDir() {
   const home = process.env.DSH_HOME && process.env.DSH_HOME.length > 0
@@ -174,6 +181,7 @@ async function handle(req, res) {
     if (typeof body.license === 'string' && body.license.trim() !== '') state.license = body.license.trim();
     if (body.roots !== undefined) state.roots = normaliseRoots(body.roots);
     saveState(state);
+    invalidateScanCache();
     return sendJson(res, 200, settings(state, tokenInfo()));
   }
 
@@ -181,13 +189,18 @@ async function handle(req, res) {
     const body = await readBody(req);
     if (typeof body.token !== 'string') return sendJson(res, 400, { error: 'token must be a string' });
     writeTokenFile(body.token.trim());
+    invalidateScanCache();
     return sendJson(res, 200, settings(state, tokenInfo()));
   }
 
   if (route === '/scan' && method === 'GET') {
     const githubUser = url.searchParams.get('githubUser') ?? state.githubUser;
-    const extraRoots = [...state.roots, ...url.searchParams.getAll('root')].filter((value) => value !== '');
     const deep = url.searchParams.get('deep') === '1';
+    const extraRoots = [...state.roots, ...url.searchParams.getAll('root')].filter((value) => value !== '');
+    const cacheKey = JSON.stringify({ githubUser, deep, roots: extraRoots, license: state.license });
+    if (scanCache.key === cacheKey && Date.now() - scanCache.at < SCAN_CACHE_MS) {
+      return sendJson(res, 200, scanCache.data);
+    }
     const candidates = discover(extraRoots);
     // One git probe per plugin, all in parallel: the per-process spawn cost is
     // the dominant part of a scan on Windows.
@@ -213,11 +226,13 @@ async function handle(req, res) {
         });
       }
     }
-    return sendJson(res, 200, {
+    const payload = {
       ...settings(state, token),
       githubUser,
       plugins,
-    });
+    };
+    scanCache = { key: cacheKey, at: Date.now(), data: payload };
+    return sendJson(res, 200, payload);
   }
 
   if (route === '/prepare' && method === 'POST') {
@@ -238,6 +253,7 @@ async function handle(req, res) {
       license: body.license ?? state.license,
       githubUser: body.githubUser ?? state.githubUser,
     });
+    invalidateScanCache();
     return sendJson(res, 200, { ok: true, before: report, after, ...prepared });
   }
 
@@ -258,6 +274,7 @@ async function handle(req, res) {
       message: typeof body.message === 'string' ? body.message : undefined,
     };
     const result = await publishPlugin(dir, options);
+    invalidateScanCache();
     if (body.dryRun !== true) {
       state.lastRun = {
         dir,
