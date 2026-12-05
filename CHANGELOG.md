@@ -2,6 +2,26 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/) 与 [Semantic Versioning](https://semver.org/)。
 
+## 0.3.0 — 2026-12-05
+
+### Added — 悬浮窗插件看板
+
+- **看板入口**：`shell.overlay` 里一个悬浮按钮（角标 = 待发布/未开源数量），任意页面可打开；
+  面板可关闭（Esc / ×）、有刷新、搜索与分组。
+- **我的插件**：按开源状态分组（已开源 / 开发中 / 未开源），显示版本、仓库、就绪度、自制/第三方标签；
+  点开详情看完整发布检查项、git 状态、GitHub 仓库/Release 快照与 README。
+- **全部插件**：列出本机所有插件——本地源码、npm / github 安装、DSH 内置（可勾选显示）；
+  显示来源、Loader 运行状态、版本、目录，并可查看 README；第三方只读。
+- **看板内发布**：自制插件详情里点「发布」→ 仓库名、tag/Release、脱敏开关 → 预览准备 / 准备文件 /
+  发布到 GitHub；每一步结果与原始报错直接展示，发布成功后自动刷新状态。
+- **Host 接口**：`GET /inventory`（Loader + 本地源码推导的插件清单）、`GET /github?repo=`
+  （GitHub 仓库/Release 快照，5 分钟缓存）、`GET /readme?dir=`（白名单目录 + 大小上限）。
+  清单不再依赖 `DSH_HOME` / `DSH_PROFILE_DIR` 环境变量。
+
+### Changed
+
+- 看板内的 GitHub 检查改为异步加载，列表不再等网络；状态标记会随后续结果更新。
+
 ## 0.2.1 — 2026-12-02
 
 ### Changed

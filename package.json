@@ -1,7 +1,7 @@
 {
   "name": "dsh-plugin-publisher",
-  "version": "0.2.1",
-  "description": "Turn local DSH plugins into public GitHub repositories: readiness checks, LICENSE/README/badge/.gitignore fix-ups, git commit, repo creation, push and Release. 把本地 DSH 插件一键开源成 GitHub 仓库。",
+  "version": "0.3.0",
+  "description": "Turn local DSH plugins into public GitHub repositories, with a floating board for open-source status and inspection of every local plugin. 把本地 DSH 插件一键开源成 GitHub 仓库，并附悬浮窗看板查看开源状态与本机全部插件。",
   "keywords": [
     "dsh",
     "dsh-plugin",
@@ -28,7 +28,8 @@
     "icon.svg",
     "README.md",
     "LICENSE",
-    "CHANGELOG.md"
+    "CHANGELOG.md",
+    "docs/images/*.png"
   ],
   "scripts": {
     "check": "node scripts/check.mjs"

@@ -2,6 +2,7 @@
 
 > 把本地 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 插件整理并发布成公开 GitHub 仓库：
 > **就绪检查 → 补 LICENSE/README 徽章/.gitignore/CHANGELOG/图标 → git 提交 → 建仓库 → push → tag + Release**。
+> 附带**悬浮窗看板**：随时查看哪些自制插件已开源/还在做，也能浏览本机全部插件。
 >
 > Turn local DSH plugins into public GitHub repositories: readiness checks, release fix-ups, git commit, repo creation, push and Release.
 
@@ -9,6 +10,13 @@
 
 ## 功能
 
+- **悬浮窗看板（0.3）**：页面右下角的悬浮按钮打开看板，一屏看到每个自制插件的开源状态
+  （已开源 / 有未发布更新 / 有未提交改动 / 未开源 / 仓库不存在）、版本、仓库地址与发布就绪度；
+  点开任意插件看详情、发布检查与 README。
+- **全量插件查看**：看板里切到「全部插件」，能看到本机安装的所有插件——DSH 内置、第三方、
+  本地源码、npm/github 安装，附带来源、运行状态、版本、目录与 README；第三方插件只读查看。
+- **看板内直接发布**：自制插件详情里点「发布」即可预览准备、准备文件、发布到 GitHub
+  （支持同时打 tag / Release、发布前自动脱敏），每一步失败都会显示原始报错。
 - **扫描本机插件**：从当前 profile 的 `link:` / `file:` 依赖里找出所有本地插件目录，逐个检查发布要素。
 - **就绪检查（17 项）**：协议字段、LICENSE 全文、`files`/`exports`、仓库链接、`.gitignore`、README 与徽章、
   CHANGELOG、locale 标题/描述、图标、敏感信息扫描、git 仓库/工作区/origin/已推送状态。
@@ -27,6 +35,8 @@
 - 中英文案、跟随宿主主题变量、原生 SVG 图标。
 
 ## 截图
+
+![插件开源看板](docs/images/board.png)
 
 ![插件开源发布页](docs/images/publisher.png)
 
@@ -52,6 +62,15 @@
 
 ## 使用
 
+### 悬浮窗看板（任意页面可用）
+
+1. 点右下角的悬浮按钮（网格图标，角标是「待发布/未开源」数量）打开看板。
+2. 「我的插件」按开源状态分组：已开源 / 开发中 / 未开源；每行显示版本、仓库与就绪度。
+   点「详情」看检查项与 git 状态；点「发布」走看板内的发布流程。
+3. 「全部插件」列出本机安装的所有插件；勾选「显示 DSH 内置插件」可展开内置插件，
+   点任意插件查看版本、来源、Loader 状态、目录和 README。
+### 设置页发布流程（完整选项）
+
 1. 页面会列出本机所有本地插件，点开「检查项」看缺什么。
 2. **预览准备**：只列出将要写入/修改的文件，不落盘。
 3. **准备**：执行修复，然后复查（`fix` 项应归零，剩下的 `manual` 需要你处理，例如代码里的绝对路径）。
@@ -63,11 +82,15 @@
 
 ## 工作原理
 
-- **Host 半身**（`index.js` + `lib/`）：扫描 profile 依赖、检查目录内容、写文件、跑 `git`、调 GitHub REST API，
+- **Host 半身**（`index.js` + `lib/`）：扫描本机插件、检查目录内容、写文件、跑 `git`、调 GitHub REST API，
   并把「GitHub 用户名 / 目标协议 / 上次发布结果」存到 `$DSH_HOME/plugin-publisher/state.json`。
   Token 单独放在 `$DSH_HOME/plugin-publisher/token`（或环境变量）。
-- **Client 半身**（`client.js`）：注册 `settings.plugins.tab` 的一页，调同源接口
-  `/api/plugin-publisher/*` 渲染列表、检查项、准备与发布结果。
+  看板新增的三条只读接口：`GET /inventory`（本机全部插件）、`GET /github?repo=owner/name`
+  （GitHub 仓库/Release 快照，5 分钟缓存）、`GET /readme?dir=…`（只允许已发现的插件目录，大小有上限）。
+  插件清单优先从 Cordis Loader 的条目推导，所以不依赖 profile 环境变量也能列全。
+- **Client 半身**（`client.js`）：注册 `settings.plugins.tab` 的一页（完整发布流程），
+  以及一个 `shell.overlay` 悬浮看板（列表 / 详情 / 发布对话框），
+  调同源接口 `/api/plugin-publisher/*` 渲染状态、检查项、准备与发布结果。
 - **安全边界**：只处理 `package.json` 里带 `dsh` 字段（或 `dsh-` 前缀 / `dsh-plugin` 关键词）的目录；
   准备阶段只新增/补全文件，不删文件、不重写插件源码；发布阶段不改写已有的 `origin`（指向别的仓库时直接报错停下）。
 - **隐私边界**：发布前必须通过隐私闸门（见上）。脱敏只改工作区文件、不改历史；历史里有敏感信息时插件会拒绝发布，
@@ -80,7 +103,10 @@
 - 内置协议全文目前只有 AGPL-3.0（DSH 插件统一协议）；要用别的协议，需要把全文放进 `assets/`。
 - 脱敏是启发式规则：能识别 token / 私钥 / URL 凭据 / 本机路径 / 邮箱 / 手机号，但不能保证覆盖所有自定义格式；
   历史提交里的敏感信息不会被自动改写，只做拦截。
-- 只处理本机目录型插件（`link:` / `file:` 安装）；npm 安装的包没有可编辑源码，不在列表里。
+- 看板里「我的插件」只列本机能编辑源码的插件；npm 安装的包只出现在「全部插件」里（只读）。
+- 开源状态来自 git `origin` / `package.json` 的 repository 与 GitHub API：仓库公开存在且本地无未推送提交
+  才算「已开源」，否则显示「未开源 / 有未发布更新 / 仓库不存在」。没网时状态显示为未知，不影响本地查看。
+- 只处理本机目录型插件（`link:` / `file:` 安装）；npm 安装的包没有可编辑源码，不在发布列表里。
 - 发布只涉及 git/GitHub，不做 npm publish。
 
 ## 开发

@@ -164,7 +164,305 @@ function runReport(dir, options) {
   return { report, state, token };
 }
 
-async function handle(req, res) {
+/** Fiber state numbers mirror the Loader's const enum. */
+const FIBER_PHASE = { 0: 'pending', 1: 'loading', 2: 'active', 3: 'failed', 4: null, 5: 'unloading' };
+
+/** The profile directory this Host was booted from. */
+/** Every profile directory this Host can discover. */
+function profileDirectories() {
+  const home = process.env.DSH_HOME && process.env.DSH_HOME.length > 0
+    ? process.env.DSH_HOME
+    : join(homedir(), '.dsh');
+  const dirs = [];
+  if (typeof process.env.DSH_PROFILE_DIR === 'string' && process.env.DSH_PROFILE_DIR !== '') dirs.push(process.env.DSH_PROFILE_DIR);
+  try {
+    for (const entry of readdirSync(join(home, 'profiles'), { withFileTypes: true })) {
+      if (!entry.isDirectory()) continue;
+      const dir = join(home, 'profiles', entry.name);
+      if (!dirs.includes(dir)) dirs.push(dir);
+    }
+  } catch {
+    // Only the env-provided profile (if any) is known.
+  }
+  return dirs;
+}
+
+/** Merge every profile's dependency table (first spelling wins). */
+function collectDependencies(profileDirs) {
+  const deps = {};
+  for (const dir of profileDirs) {
+    const pkg = readJsonAt(join(dir, 'package.json'));
+    const table = pkg && pkg.dependencies !== undefined && pkg.dependencies !== null ? pkg.dependencies : {};
+    for (const [name, spec] of Object.entries(table)) {
+      if (!(name in deps)) deps[name] = spec;
+    }
+  }
+  return deps;
+}
+
+function readJsonAt(path) {
+  try {
+    return JSON.parse(readFileSync(path, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function samePath(left, right) {
+  return typeof left === 'string' && typeof right === 'string'
+    && left.replace(/\\/g, '/').toLowerCase() === right.replace(/\\/g, '/').toLowerCase();
+}
+
+/** `package.json` dependency spec → where it is installed from. */
+function dependencyInfo(spec, profileDir) {
+  const value = typeof spec === 'string' ? spec : '';
+  if (value.startsWith('link:') || value.startsWith('file:')) {
+    let path = value.slice(5);
+    if (!/^[A-Za-z]:[\\/]/.test(path) && !path.startsWith('/') && !path.startsWith('\\\\')) path = resolve(profileDir ?? '.', path);
+    return { kind: 'local', dir: resolve(path) };
+  }
+  if (value.startsWith('github:')) return { kind: 'github' };
+  return { kind: 'npm' };
+}
+
+/** Resolve an installed package manifest without loading the plugin. */
+function resolvePackageManifest(name, profileDir) {
+  const requireFrom = [];
+  if (profileDir !== null && profileDir !== undefined) {
+    try { requireFrom.push(createRequire(join(profileDir, 'package.json'))); } catch { /* ignore */ }
+  }
+  try { requireFrom.push(createRequire(import.meta.url)); } catch { /* ignore */ }
+  for (const req of requireFrom) {
+    try { return req.resolve(`${name}/package.json`); } catch { /* try next */ }
+  }
+  if (profileDir !== null && profileDir !== undefined) {
+    const fallback = join(profileDir, 'node_modules', name, 'package.json');
+    if (existsSync(fallback)) return fallback;
+  }
+  return null;
+}
+
+/** Display title/description from a plugin's own locale files. */
+function localeMeta(dir) {
+  const read = (lang) => readJsonAt(join(dir, 'locale', `${lang}.json`))?.meta ?? null;
+  const zh = read('zh');
+  const en = read('en');
+  return {
+    title: (zh && typeof zh.title === 'string' ? zh.title : null) ?? (en && typeof en.title === 'string' ? en.title : null),
+    description: (zh && typeof zh.description === 'string' ? zh.description : null) ?? (en && typeof en.description === 'string' ? en.description : null),
+  };
+}
+
+/** GitHub `owner/name` from a manifest repository field or a git remote URL. */
+function githubSlugOf(input) {
+  const text = typeof input === 'string' ? input : (input && typeof input.url === 'string' ? input.url : '');
+  const match = /github\.com[:/]+([^/]+)\/([^/.#]+)/i.exec(text);
+  return match === null ? null : `${match[1]}/${match[2]}`;
+}
+
+/** Package name of a Loader module specifier (`@scope/name` or `name`). */
+function packageNameOf(moduleName) {
+  if (typeof moduleName !== 'string') return null;
+  if (moduleName.startsWith('@')) {
+    const parts = moduleName.split('/');
+    return parts.length >= 2 ? `${parts[0]}/${parts[1]}` : null;
+  }
+  if (moduleName.includes(':') || moduleName.includes('/')) return null;
+  return moduleName;
+}
+
+/** Every non-group Loader entry in load order. */
+function loaderRows(ctx) {
+  const rows = [];
+  try {
+    const loader = typeof ctx.get === 'function' ? ctx.get('loader') : undefined;
+    if (loader === undefined || typeof loader.entries !== 'function') return rows;
+    for (const entry of loader.entries()) {
+      const options = entry && entry.options;
+      if (options === undefined || options.group) continue;
+      rows.push({
+        entryId: entry.id,
+        moduleName: options.name,
+        enabled: entry.disabled !== true,
+        fiberPhase: entry.fiber === undefined ? null : (FIBER_PHASE[entry.fiber.state] ?? null),
+      });
+    }
+  } catch {
+    // Loader unavailable: the board still lists the profile's dependencies.
+  }
+  return rows;
+}
+
+function entriesFor(entries, name) {
+  return entries.filter((entry) => entry.moduleName === name || (typeof entry.moduleName === 'string' && entry.moduleName.startsWith(`${name}/`)));
+}
+
+/** Phase that best describes a plugin with several Loader rows. */
+function aggregatePhase(entries) {
+  if (entries.length === 0) return null;
+  if (entries.some((entry) => entry.fiberPhase === 'failed')) return 'failed';
+  if (entries.some((entry) => entry.fiberPhase === 'active')) return 'active';
+  if (entries.every((entry) => entry.enabled === false)) return 'disabled';
+  const pending = entries.find((entry) => entry.fiberPhase === 'pending' || entry.fiberPhase === 'loading');
+  return pending === undefined ? null : pending.fiberPhase;
+}
+
+/** Read the plugin's README (bounded) for the inspection drawer. */
+function readmeOf(dir) {
+  for (const file of ['README.md', 'readme.md']) {
+    try {
+      const path = join(dir, file);
+      if (!existsSync(path)) continue;
+      const text = readFileSync(path, 'utf8');
+      return {
+        text: text.length > 200_000 ? `${text.slice(0, 200_000)}\n\n…` : text,
+        truncated: text.length > 200_000,
+        file,
+      };
+    } catch { /* try the next spelling */ }
+  }
+  return null;
+}
+
+/** Inventory of installed plugins and local plugin sources (read-only). */
+function inventory(ctx, includeBuiltins) {
+  const profileDirs = profileDirectories();
+  const profileDir = profileDirs.length > 0 ? profileDirs[0] : null;
+  const deps = collectDependencies(profileDirs);
+  const entries = loaderRows(ctx);
+  const state = loadState();
+  const items = [];
+  const byName = new Map();
+  const locals = discover(state.roots);
+  const localByName = new Map(locals.map((candidate) => [candidate.name, candidate]));
+  const entryGroups = new Map();
+  for (const entry of entries) {
+    const name = packageNameOf(entry.moduleName) ?? entry.moduleName;
+    if (!entryGroups.has(name)) entryGroups.set(name, []);
+    entryGroups.get(name).push(entry);
+  }
+  const authorOf = (pkg) => pkg === null || pkg === undefined
+    ? null
+    : (typeof pkg.author === 'string' ? pkg.author : (pkg.author && typeof pkg.author.name === 'string' ? pkg.author.name : null));
+  const buildItem = (name, options) => {
+    const local = localByName.get(name) ?? null;
+    const dir = options.dir ?? (local === null ? null : local.dir);
+    const manifestPath = dir !== null ? join(dir, 'package.json') : resolvePackageManifest(name, profileDir);
+    const pkg = manifestPath === null ? null : readJsonAt(manifestPath);
+    const resolvedDir = dir ?? (manifestPath === null ? null : dirname(manifestPath));
+    const meta = resolvedDir === null ? { title: null, description: null } : localeMeta(resolvedDir);
+    const rows = entryGroups.get(name) ?? [];
+    const source = options.source ?? (local !== null ? 'local' : (name.startsWith('@deepseek-ai/') ? 'builtin' : 'entry'));
+    return {
+      name,
+      title: meta.title ?? name,
+      version: pkg !== null && typeof pkg.version === 'string' ? pkg.version : (local === null ? null : local.version),
+      description: meta.description ?? (pkg !== null && typeof pkg.description === 'string' ? pkg.description : (local === null ? '' : local.description)),
+      license: pkg !== null && typeof pkg.license === 'string' ? pkg.license : null,
+      author: authorOf(pkg),
+      repository: pkg === null ? null : githubSlugOf(pkg.repository),
+      spec: options.spec ?? 'not installed',
+      source,
+      dir: resolvedDir,
+      editable: local !== null && options.editable !== false,
+      builtin: source === 'builtin',
+      installed: rows.length > 0,
+      phase: aggregatePhase(rows),
+      entries: rows,
+      readme: resolvedDir !== null && existsSync(join(resolvedDir, 'README.md')),
+    };
+  };
+  const push = (item) => {
+    if (byName.has(item.name)) return byName.get(item.name);
+    byName.set(item.name, item);
+    items.push(item);
+    return item;
+  };
+  for (const [name, spec] of Object.entries(deps)) {
+    const info = dependencyInfo(spec, profileDir);
+    const item = buildItem(name, {
+      spec,
+      dir: info.kind === 'local' ? info.dir : null,
+      editable: info.kind === 'local',
+      source: info.kind === 'local' ? 'local' : (name.startsWith('@deepseek-ai/') ? 'builtin' : 'npm'),
+    });
+    push(item);
+  }
+  for (const candidate of locals) {
+    if (byName.has(candidate.name)) continue;
+    push(buildItem(candidate.name, { spec: 'not installed', source: 'local' }));
+  }
+  for (const [name, rows] of entryGroups) {
+    if (byName.has(name)) continue;
+    const item = buildItem(name, { spec: name.startsWith('@deepseek-ai/') ? 'builtin' : 'entry' });
+    item.entries = rows;
+    item.installed = true;
+    item.phase = aggregatePhase(rows);
+    push(item);
+  }
+  return {
+    generatedAt: new Date().toISOString(),
+    profileDir,
+    profiles: profileDirs,
+    githubUser: state.githubUser,
+    builtinsLoaded: true,
+    items,
+  };
+}
+
+const GITHUB_CACHE = new Map();
+const GITHUB_CACHE_MS = 5 * 60_000;
+
+/** Cached GitHub repository snapshot (public data only). */
+async function githubSnapshot(repo, token) {
+  const key = repo.toLowerCase();
+  const cached = GITHUB_CACHE.get(key);
+  if (cached !== undefined && Date.now() - cached.at < GITHUB_CACHE_MS) return cached.value;
+  const headers = { 'user-agent': 'dsh-plugin-publisher', accept: 'application/vnd.github+json' };
+  if (typeof token === 'string' && token !== '') headers.authorization = `Bearer ${token}`;
+  const get = async (path) => {
+    const response = await fetch(`https://api.github.com${path}`, { headers, signal: AbortSignal.timeout(8000) });
+    let data = null;
+    try { data = await response.json(); } catch { data = null; }
+    return { status: response.status, data };
+  };
+  let value;
+  try {
+    const repoResult = await get(`/repos/${repo}`);
+    if (repoResult.status !== 200 || repoResult.data === null) {
+      value = { exists: false, status: repoResult.status };
+    } else {
+      const data = repoResult.data;
+      const release = await get(`/repos/${repo}/releases/latest`);
+      value = {
+        exists: true,
+        status: 200,
+        private: data.private === true,
+        archived: data.archived === true,
+        htmlUrl: typeof data.html_url === 'string' ? data.html_url : `https://github.com/${repo}`,
+        defaultBranch: typeof data.default_branch === 'string' ? data.default_branch : null,
+        pushedAt: typeof data.pushed_at === 'string' ? data.pushed_at : null,
+        license: data.license !== null && data.license !== undefined ? data.license.spdx_id ?? null : null,
+        stars: typeof data.stargazers_count === 'number' ? data.stargazers_count : null,
+        latestRelease: release.status === 200 && release.data !== null && typeof release.data.tag_name === 'string'
+          ? {
+            tag: release.data.tag_name,
+            name: typeof release.data.name === 'string' ? release.data.name : null,
+            url: typeof release.data.html_url === 'string' ? release.data.html_url : null,
+            publishedAt: typeof release.data.published_at === 'string' ? release.data.published_at : null,
+            prerelease: release.data.prerelease === true,
+          }
+          : null,
+      };
+    }
+  } catch (error) {
+    value = { exists: null, error: brief(error) };
+  }
+  GITHUB_CACHE.set(key, { at: Date.now(), value });
+  return value;
+}
+
+async function handle(req, res, ctx) {
   const url = new URL(req.url, 'http://127.0.0.1');
   const route = url.pathname.slice(ROUTE_PREFIX.length) || '/';
   const method = req.method ?? 'GET';
@@ -289,17 +587,35 @@ async function handle(req, res) {
     return sendJson(res, 200, result);
   }
 
+  if (route === '/inventory' && method === 'GET') {
+    return sendJson(res, 200, inventory(ctx, url.searchParams.get('builtins') === '1'));
+  }
+
+  if (route === '/github' && method === 'GET') {
+    const repo = url.searchParams.get('repo') ?? '';
+    if (!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(repo)) return sendJson(res, 400, { error: 'repo must be owner/name' });
+    return sendJson(res, 200, await githubSnapshot(repo, token.token));
+  }
+
+  if (route === '/readme' && method === 'GET') {
+    const dir = normaliseDir(url.searchParams.get('dir') ?? '');
+    const known = inventory(ctx, false).items.some((item) => samePath(item.dir, dir));
+    if (!known) return sendJson(res, 403, { error: 'unknown plugin directory' });
+    const doc = readmeOf(dir);
+    if (doc === null) return sendJson(res, 404, { error: 'README not found' });
+    return sendJson(res, 200, doc);
+  }
+
   return sendJson(res, 404, { error: 'not found' });
 }
 
-export function apply(ctx) {
-  try {
+export function apply(ctx) {  try {
     ctx.inject(['webServer'], (scoped) => {
       scoped.effect(() => scoped.webServer.register({
         kind: 'prefix',
         path: ROUTE_PREFIX,
         handler: (req, res) => {
-          void handle(req, res).catch((error) => {
+          void handle(req, res, scoped).catch((error) => {
             try {
               sendJson(res, 400, { error: brief(error) });
             } catch {
